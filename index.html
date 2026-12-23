@@ -38,7 +38,7 @@ a{color:#9cf}
 </head>
 <body>
 <header>
-  <input type="search" id="q" placeholder="Маҳалла ёки 41.31, 69.28" aria-label="Қидирув">
+  <input type="search" id="q" placeholder="Ҳудудни қидириш" aria-label="Қидирув">
   <button id="gps" aria-label="GPS">📍</button>
   <button id="mean" class="on">Ўртача</button>
   <button id="gust">Макс</button>
@@ -65,17 +65,10 @@ a{color:#9cf}
 </footer>
 <script>
 const $=id=>document.getElementById(id);
-const MODELS=['ecmwf_ifs025','gfs_seamless','icon_seamless'];
-const G={s:36.5,w:55.5,step:1,ny:11,nx:19};
-const BANDS=[[0,'#27446b'],[3,'#23708c'],[5,'#2a8f72'],[10,'#8a9a3b'],[15,'#c8902a'],[20,'#c2562b'],[25,'#a82a45'],[30,'#6d2477']];
+const G={s:36.5,w:55.5,step:.25,ny:41,nx:73};
+const BANDS=[[0,'#1f4e9c'],[3,'#0fa3c4'],[5,'#1f9e4a'],[10,'#c2b90f'],[15,'#ee8500'],[20,'#d92b2b'],[25,'#c0187f'],[30,'#5b1a8e']];
 const RGB=BANDS.map(b=>[1,3,5].map(i=>parseInt(b[1].slice(i,i+2),16)));
-const shade=v=>{
-  let b=BANDS.length-1;while(b&&v<BANDS[b][0])b--;
-  let o=b,t=0;
-  if(b&&v-BANDS[b][0]<1){o=b-1;t=(1-(v-BANDS[b][0]))/2}
-  else if(b<BANDS.length-1&&BANDS[b+1][0]-v<1){o=b+1;t=(1-(BANDS[b+1][0]-v))/2}
-  return RGB[b].map((c,i)=>Math.round(c+(RGB[o][i]-c)*t));
-};
+const shade=v=>{let b=BANDS.length-1;while(b&&v<BANDS[b][0])b--;return RGB[b]};
 let frames=[],times=[],mode='mean',k=0,timer=null,pin=null,parts=[];
 
 $('scale').innerHTML=BANDS.map((b,i)=>`<span>${b[0]}${BANDS[i+1]?'–'+BANDS[i+1][0]:'+'}</span>`).join('');
@@ -103,43 +96,12 @@ async function get(url){
 }
 
 async function load(){
-  const key='wind-v1';
-  try{const c=JSON.parse(localStorage.getItem(key));if(c&&Date.now()-c.at<3*36e5&&c.times[0]*1000>Date.now()-3*36e5){({times,frames}=c);return}}catch(e){}
-  // аввал GitHub Actions тайёрлаган файл
-  try{
-    const r=await fetch('wind.json',{cache:'no-store'});
-    if(r.ok){
-      const c=await r.json(),i=c.times.findIndex(t=>t*1000>Date.now()-3*36e5);
-      if(i>=0&&c.times.length-i>=25){times=c.times.slice(i,i+25);frames=c.frames.slice(i,i+25);return}
-    }
-  }catch(e){}
-  const pts=[];
-  for(let y=0;y<G.ny;y++)for(let x=0;x<G.nx;x++)pts.push([G.s+y*G.step,G.w+x*G.step]);
-  const res=[];
-  for(let i=0;i<pts.length;i+=70){
-    say(`Юкланмоқда ${Math.round(i/pts.length*100)}%`);
-    const p=pts.slice(i,i+70);
-    const j=await get('https://api.open-meteo.com/v1/forecast?latitude='+p.map(a=>a[0])+'&longitude='+p.map(a=>a[1])+
-      '&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&models='+MODELS+'&wind_speed_unit=ms&timeformat=unixtime&past_days=1&forecast_days=5');
-    res.push(...[].concat(j));
-    await wait(2000);
-  }
-  const all=res[0].hourly.time, start=Math.floor(Date.now()/1000/10800)*10800;
-  const i0=all.indexOf(start);
-  times=Array.from({length:25},(_,n)=>all[i0+n*3]);
-  frames=times.map((_,n)=>res.map(r=>{
-    const h=r.hourly,i=i0+n*3,u=[],v=[],g=[];
-    for(const m of MODELS){
-      const s=h['wind_speed_10m_'+m][i],d=h['wind_direction_10m_'+m][i];
-      if(s!=null&&d!=null){const a=d*Math.PI/180;u.push(-s*Math.sin(a));v.push(-s*Math.cos(a))}
-      // густ: олдинги 3 соатдаги энг юқори қиймат
-      const gs=[i-2,i-1,i].map(t=>h['wind_gusts_10m_'+m]?.[t]).filter(x=>x!=null);
-      if(gs.length)g.push(Math.max(...gs));
-    }
-    const U=median(u),V=median(v);
-    return {u:U,v:V,s:U==null?null:Math.hypot(U,V),gmax:g.length?Math.max(...g):null,gmed:median(g)};
-  }));
-  try{localStorage.setItem(key,JSON.stringify({at:Date.now(),times,frames}))}catch(e){}
+  // маълумотни фақат GitHub Actions тайёрлайди (777 нуқта браузер лимитига сиғмайди)
+  const r=await fetch('wind.json',{cache:'no-store'});
+  if(!r.ok)throw new Error(r.status);
+  const c=await r.json(),i=c.times.findIndex(t=>t*1000>Date.now()-3*36e5);
+  if(i<0||c.times.length-i<25||c.frames[0].length!==G.ny*G.nx)throw new Error('old');
+  times=c.times.slice(i,i+25);frames=c.frames.slice(i,i+25);
 }
 
 // чегараланган бикубик интерполяция: тўр тугунларидаги қийматлар ўзгармайди,
@@ -227,15 +189,27 @@ function borders(colorCtx){
 }
 // номлар: узоқда вилоятлар, яқинлашганда туманлар
 const KEYS=['name_uz','name:uz','ADM2_UZ','ADM1_UZ','district','region','name','NAME_2','NAME_1','ADM2_EN','ADM1_EN','shapeName'];
+// вилоят номлари districts.json'даги "region" майдонидан олинади
+function regionPoints(){
+  const m={};
+  for(const {properties:p} of districts?.features||[]){
+    if(!p.region||p.lat==null||p.lon==null)continue;
+    const a=m[p.region]||=[0,0,0];a[0]+=p.lon;a[1]+=p.lat;a[2]++;
+  }
+  const features=Object.entries(m).map(([name,[x,y,n]])=>({properties:{name},geometry:{type:'Point',coordinates:[x/n,y/n]}}));
+  return features.length?{features}:null;
+}
 function labels(x){
-  const near=map.getZoom()>=8,data=near?districts:regions;
+  const near=map.getZoom()>=8,data=near?districts:(regionPoints()||regions);
   if(!data)return;
   x.font=`bold ${near?11:13}px sans-serif`;x.textAlign='center';x.lineWidth=3;x.strokeStyle='#fff';x.fillStyle='#000';
   const used=[];
   for(const f of data.features){
     const key=KEYS.find(n=>f.properties?.[n]);
     if(!key)continue;
-    const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.coordinates;
+    const g=f.geometry;
+    if(g.type==='Point'){const q=map.latLngToContainerPoint([g.coordinates[1],g.coordinates[0]]);x.strokeText(f.properties.name,q.x,q.y);x.fillText(f.properties.name,q.x,q.y);continue}
+    const polys=g.type==='Polygon'?[g.coordinates]:g.coordinates;
     const ring=polys.map(q=>q[0]).sort((a,b)=>b.length-a.length)[0];
     const b=L.latLngBounds(ring.map(([lon,lat])=>[lat,lon])),q=map.latLngToContainerPoint(b.getCenter());
     const t=String(f.properties[key]),w=x.measureText(t).width;
