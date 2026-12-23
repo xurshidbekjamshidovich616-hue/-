@@ -5,8 +5,6 @@ on:
     - cron: "40 0 * * *"   # Тошкент 05:40
     - cron: "50 9 * * *"   # Тошкент 14:50
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
