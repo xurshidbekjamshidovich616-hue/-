@@ -133,14 +133,58 @@ async function load(){
   try{localStorage.setItem(key,JSON.stringify({at:Date.now(),times,frames}))}catch(e){}
 }
 
-// билинеар интерполяция; тўрдан ташқарида null
+// чегараланган бикубик интерполяция: тўр тугунларидаги қийматлар ўзгармайди,
+// натижа катакнинг min/max қийматидан ошмайди
+const cr=t=>{const t2=t*t,t3=t2*t;return[-.5*t3+t2-.5*t,1.5*t3-2.5*t2+1,-1.5*t3+2*t2+.5*t,.5*t3-.5*t2]};
 function at(lat,lon,f){
-  const y=(lat-G.s)/G.step,x=(lon-G.w)/G.step;
-  if(!frames.length||x<0||y<0||x>G.nx-1||y>G.ny-1)return null;
-  const x0=Math.min(Math.floor(x),G.nx-2),y0=Math.min(Math.floor(y),G.ny-2),dx=x-x0,dy=y-y0;
-  const c=[[y0*G.nx+x0,(1-dx)*(1-dy)],[y0*G.nx+x0+1,dx*(1-dy)],[(y0+1)*G.nx+x0,(1-dx)*dy],[(y0+1)*G.nx+x0+1,dx*dy]];
-  let s=0;for(const [i,w] of c){const val=frames[k][i][f];if(val==null)return null;s+=val*w}
-  return s;
+  const gy=(lat-G.s)/G.step,gx=(lon-G.w)/G.step;
+  if(!frames.length||gx<0||gy<0||gx>G.nx-1||gy>G.ny-1)return null;
+  const x0=Math.min(Math.floor(gx),G.nx-2),y0=Math.min(Math.floor(gy),G.ny-2),fr=frames[k];
+  const val=(y,x)=>fr[Math.max(0,Math.min(G.ny-1,y))*G.nx+Math.max(0,Math.min(G.nx-1,x))][f];
+  const c=[val(y0,x0),val(y0,x0+1),val(y0+1,x0),val(y0+1,x0+1)];
+  if(c.includes(null))return null;
+  const wx=cr(gx-x0),wy=cr(gy-y0);
+  let out=0;
+  for(let j=0;j<4;j++)for(let i=0;i<4;i++)out+=(val(y0+j-1,x0+i-1)??c[0])*wx[i]*wy[j];
+  return Math.max(Math.min(...c),Math.min(Math.max(...c),out));
+}
+
+// ранг поғоналари ва қиймати ёзилган изочизиқлар
+function paint(x,w,h){
+  const S=4,nx=Math.ceil(w/S)+1,ny=Math.ceil(h/S)+1,F=[],f=mode==='mean'?'s':'gmax';
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    const ll=map.containerPointToLatLng([i*S,j*S]),v=at(ll.lat,ll.lng,f);
+    F.push(v);
+    if(v==null)continue;
+    let b=BANDS.length-1;while(b&&v<BANDS[b][0])b--;
+    x.fillStyle=`rgb(${RGB[b]})`;x.fillRect(i*S-S/2,j*S-S/2,S,S);
+  }
+  x.font='800 12px system-ui,sans-serif';x.textAlign='center';x.textBaseline='middle';
+  const placed=[];
+  for(const [lev] of BANDS.slice(1)){
+    const cand=[];
+    x.beginPath();x.lineWidth=1.4;x.strokeStyle='rgba(255,255,255,.9)';
+    for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){
+      const n=j*nx+i,q=[F[n],F[n+1],F[n+nx+1],F[n+nx]];
+      if(q.includes(null))continue;
+      const xy=[[i,j],[i+1,j],[i+1,j+1],[i,j+1]],P=[];
+      for(let e=0;e<4;e++){
+        const a=q[e],b=q[(e+1)%4];
+        if((a>=lev)===(b>=lev))continue;
+        const t=(lev-a)/(b-a),m=xy[e],z=xy[(e+1)%4];
+        P.push([(m[0]+(z[0]-m[0])*t)*S,(m[1]+(z[1]-m[1])*t)*S]);
+      }
+      for(let e=0;e+1<P.length;e+=2){x.moveTo(...P[e]);x.lineTo(...P[e+1]);cand.push(P[e])}
+    }
+    x.stroke();
+    let count=0;
+    for(const [px,py] of cand){
+      if(count>=3)break;
+      if(px<20||py<40||px>w-20||py>h-40||placed.some(u=>Math.hypot(u[0]-px,u[1]-py)<130))continue;
+      placed.push([px,py]);count++;
+      x.lineWidth=4;x.strokeStyle='rgba(18,30,52,.9)';x.strokeText(lev,px,py);x.fillStyle='#fff';x.fillText(lev,px,py);
+    }
+  }
 }
 
 // чегаралар: regions.json ва districts.json (GeoJSON) шу папкада туради
@@ -206,12 +250,7 @@ function draw(){
   parts=[];
   if(!frames.length)return;
   const c=$('color'),x=c.getContext('2d');
-    for(let py=0;py<c.height;py+=4)for(let px=0;px<c.width;px+=4){
-    const ll=map.containerPointToLatLng([px+2,py+2]),v=at(ll.lat,ll.lng,mode==='mean'?'s':'gmax');
-    if(v==null)continue;
-    let b=BANDS.length-1;while(b&&v<BANDS[b][0])b--;
-    x.fillStyle=`rgb(${RGB[b]})`;x.fillRect(px,py,4,4);
-  }
+    paint(x,c.width,c.height);
   borders(x);
   const d=new Date(times[k]*1000);
   $('clock').textContent=d.toLocaleDateString('ru-RU',{timeZone:'Asia/Tashkent'})+'  '+d.toLocaleTimeString('ru-RU',{timeZone:'Asia/Tashkent',hour:'2-digit',minute:'2-digit'});
