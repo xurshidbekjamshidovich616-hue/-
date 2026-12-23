@@ -4,9 +4,10 @@ import requests
 
 MODELS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless"]
 # index.html'даги G тўри билан бир хил бўлиши шарт
-S, W, STEP, NY, NX = 36.5, 55.5, 1, 11, 19
+S, W, STEP, NY, NX = 36.5, 55.5, 0.25, 41, 73
 FRAMES = 33   # 4 кун: саҳифа жорий вақтдан бошлаб 3 кунни кўрсатади
-BATCH = 70
+BATCH = 100
+PARTS = 4      # юклаш 4 қисмга бўлинади, орада танаффус
 
 def get(params):
     for attempt in range(5):
@@ -26,17 +27,23 @@ def med(a):
 def main():
     pts = [(S + y * STEP, W + x * STEP) for y in range(NY) for x in range(NX)]
     res = []
-    for i in range(0, len(pts), BATCH):
-        p = pts[i:i + BATCH]
-        j = get({
-            "latitude": ",".join(str(a) for a, _ in p),
-            "longitude": ",".join(str(b) for _, b in p),
-            "hourly": "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
-            "models": ",".join(MODELS), "wind_speed_unit": "ms",
-            "timeformat": "unixtime", "past_days": 1, "forecast_days": 6,
-        })
-        res += j if isinstance(j, list) else [j]
-        time.sleep(3)
+    size = math.ceil(len(pts) / PARTS)
+    for part in range(PARTS):
+        chunk = pts[part * size:(part + 1) * size]
+        for i in range(0, len(chunk), BATCH):
+            p = chunk[i:i + BATCH]
+            j = get({
+                "latitude": ",".join(str(a) for a, _ in p),
+                "longitude": ",".join(str(b) for _, b in p),
+                "hourly": "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+                "models": ",".join(MODELS), "wind_speed_unit": "ms",
+                "timeformat": "unixtime", "past_days": 1, "forecast_days": 6,
+            })
+            res += j if isinstance(j, list) else [j]
+            time.sleep(15)   # дақиқалик лимитга сиғиш учун
+        print(f"Қисм {part + 1}/{PARTS}: {len(res)} нуқта")
+        if part < PARTS - 1:
+            time.sleep(60)
 
     all_t = res[0]["hourly"]["time"]
     i0 = all_t.index(int(time.time()) // 10800 * 10800)
