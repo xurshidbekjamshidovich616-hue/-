@@ -13,11 +13,12 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -27,7 +28,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests
-      - run: python fetchwind.py
+      - run: python -u fetchwind.py
       - uses: actions/upload-pages-artifact@v3
         with:
           path: "."
