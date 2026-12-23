@@ -7,16 +7,16 @@ MODELS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless"]
 S, W, STEP, NY, NX = 36.5, 55.5, 0.5, 21, 37
 FRAMES = 33   # 4 кун: саҳифа жорий вақтдан бошлаб 3 кунни кўрсатади
 BATCH = 70
-PAUSE = 20        # сўровлар орасидаги танаффус, сония
-DEADLINE = time.time() + 600   # 10 дақиқадан ошса тўхтайди
+PAUSE = 8         # сўровлар орасидаги танаффус, сония
+DEADLINE = time.time() + 900   # 15 дақиқадан ошса тўхтайди
 
 def get(params):
-    for attempt in range(1, 4):
+    for attempt in range(1, 6):
         if time.time() > DEADLINE:
-            raise SystemExit("Вақт тугади (10 дақиқа)")
-        wait = 10
+            raise SystemExit("Вақт тугади (15 дақиқа)")
+        wait = 3
         try:
-            r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=60)
+            r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=(10, 25))
             if r.status_code == 200:
                 return r.json()
             print(f"HTTP {r.status_code}: {r.text[:200]}", flush=True)
@@ -28,7 +28,7 @@ def get(params):
                 raise SystemExit("Сўров хато, қайта уриниш фойдасиз")
         except requests.RequestException as e:
             print(e, flush=True)
-        print(f"Уриниш {attempt}/3 ўтмади, {wait} сония кутилмоқда", flush=True)
+        print(f"Уриниш {attempt}/5 ўтмади, {wait} сония кутилмоқда", flush=True)
         time.sleep(wait)
     raise SystemExit("Маълумот олинмади")
 
