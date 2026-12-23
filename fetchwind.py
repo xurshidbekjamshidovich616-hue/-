@@ -4,21 +4,32 @@ import requests
 
 MODELS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless"]
 # index.html'даги G тўри билан бир хил бўлиши шарт
-S, W, STEP, NY, NX = 36.5, 55.5, 0.25, 41, 73
+S, W, STEP, NY, NX = 36.5, 55.5, 0.5, 21, 37
 FRAMES = 33   # 4 кун: саҳифа жорий вақтдан бошлаб 3 кунни кўрсатади
-BATCH = 100
-PARTS = 4      # юклаш 4 қисмга бўлинади, орада танаффус
+BATCH = 70
+PAUSE = 20        # сўровлар орасидаги танаффус, сония
+DEADLINE = time.time() + 600   # 10 дақиқадан ошса тўхтайди
 
 def get(params):
-    for attempt in range(5):
+    for attempt in range(1, 4):
+        if time.time() > DEADLINE:
+            raise SystemExit("Вақт тугади (10 дақиқа)")
+        wait = 10
         try:
             r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=60)
             if r.status_code == 200:
                 return r.json()
-            print("HTTP", r.status_code, r.text[:200])
+            print(f"HTTP {r.status_code}: {r.text[:200]}", flush=True)
+            if r.status_code == 429:
+                if "hourly" in r.text.lower() or "daily" in r.text.lower():
+                    raise SystemExit("Соатлик ёки кунлик лимит тугаган, кейинроқ ишга туширинг")
+                wait = 65
+            elif r.status_code < 500:
+                raise SystemExit("Сўров хато, қайта уриниш фойдасиз")
         except requests.RequestException as e:
-            print(e)
-        time.sleep(65)
+            print(e, flush=True)
+        print(f"Уриниш {attempt}/3 ўтмади, {wait} сония кутилмоқда", flush=True)
+        time.sleep(wait)
     raise SystemExit("Маълумот олинмади")
 
 def med(a):
@@ -27,23 +38,20 @@ def med(a):
 def main():
     pts = [(S + y * STEP, W + x * STEP) for y in range(NY) for x in range(NX)]
     res = []
-    size = math.ceil(len(pts) / PARTS)
-    for part in range(PARTS):
-        chunk = pts[part * size:(part + 1) * size]
-        for i in range(0, len(chunk), BATCH):
-            p = chunk[i:i + BATCH]
-            j = get({
-                "latitude": ",".join(str(a) for a, _ in p),
-                "longitude": ",".join(str(b) for _, b in p),
-                "hourly": "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
-                "models": ",".join(MODELS), "wind_speed_unit": "ms",
-                "timeformat": "unixtime", "past_days": 1, "forecast_days": 6,
-            })
-            res += j if isinstance(j, list) else [j]
-            time.sleep(15)   # дақиқалик лимитга сиғиш учун
-        print(f"Қисм {part + 1}/{PARTS}: {len(res)} нуқта")
-        if part < PARTS - 1:
-            time.sleep(60)
+    total = math.ceil(len(pts) / BATCH)
+    for n, i in enumerate(range(0, len(pts), BATCH), 1):
+        p = pts[i:i + BATCH]
+        j = get({
+            "latitude": ",".join(str(a) for a, _ in p),
+            "longitude": ",".join(str(b) for _, b in p),
+            "hourly": "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+            "models": ",".join(MODELS), "wind_speed_unit": "ms",
+            "timeformat": "unixtime", "past_days": 1, "forecast_days": 6,
+        })
+        res += j if isinstance(j, list) else [j]
+        print(f"Қисм {n}/{total} тайёр", flush=True)
+        if n < total:
+            time.sleep(PAUSE)
 
     all_t = res[0]["hourly"]["time"]
     i0 = all_t.index(int(time.time()) // 10800 * 10800)
@@ -70,7 +78,8 @@ def main():
     if all(c["s"] is None for c in frames[0]):
         raise SystemExit("Бўш маълумот")
     with open("wind.json", "w") as f:
-        json.dump({"at": int(time.time() * 1000), "times": times, "frames": frames}, f, separators=(",", ":"))
+        json.dump({"grid": {"s": S, "w": W, "step": STEP, "ny": NY, "nx": NX},
+                   "at": int(time.time() * 1000), "times": times, "frames": frames}, f, separators=(",", ":"))
     print("Тайёр:", len(pts), "нуқта")
 
 if __name__ == "__main__":
