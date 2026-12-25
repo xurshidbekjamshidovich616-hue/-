@@ -1,13 +1,15 @@
 name: Shamol prognozi
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "40 0 * * *"   # Тошкент 05:40
     - cron: "50 9 * * *"   # Тошкент 14:50
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -29,6 +31,16 @@ jobs:
           python-version: "3.12"
       - run: pip install requests
       - run: python -u fetchwind.py
+      - name: wind.json ni saqlash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f wind.json
+          if ! git diff --cached --quiet; then
+            git commit -m "wind.json yangilandi"
+            git pull --rebase
+            git push
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: "."
