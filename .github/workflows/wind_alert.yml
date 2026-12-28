@@ -15,11 +15,12 @@ jobs:
           key: wind-state-${{ github.run_id }}
           restore-keys: wind-state-
       - run: pip install playwright==1.55.0 && playwright install --with-deps chromium
-      - run: python3 wind_alert.py
+      - run: |
+          python3 wind_alert.py > log.txt 2>&1 || { cat log.txt; echo "::error::$(tail -n 5 log.txt | tr '\n' ' ')"; exit 1; }
+          cat log.txt
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT: ${{ vars.CHAT }}
-          WIND_BASE: ${{ vars.WIND_BASE }}
           WIND_PANEL: ${{ vars.WIND_PANEL }}
           STATE_IN: wind_state.json
           STATE_OUT: wind_state.json
