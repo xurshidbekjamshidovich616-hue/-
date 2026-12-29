@@ -189,7 +189,7 @@ function paint(x,w,h){
     const ll=map.containerPointToLatLng([i*S,j*S]),v=at(ll.lat,ll.lng,f);
     F.push(v);
     if(v==null||(st&&v<MIN))continue;
-    x.fillStyle=st?`rgba(${strong(v)},.6)`:`rgb(${shade(v)})`;x.fillRect(i*S-(S>>1),j*S-(S>>1),S,S);
+    x.fillStyle=st?`rgb(${strong(v)})`:`rgb(${shade(v)})`;x.fillRect(i*S-(S>>1),j*S-(S>>1),S,S);
   }
   if(st){  // kichik qora o‘qlar: shamol esayotgan tomon
     x.fillStyle='#000';
@@ -574,7 +574,7 @@ function png(i){
   for(let r=0;r<hi.height;r++)for(let c=0;c<hi.width;c++){
     const g=at(...LL(M+(c+.5)/2,top+(r+.5)/2),'gmax');
     if(g==null||g<MIN)continue;
-    img.data.set([...hex(tint(g)),150],(r*hi.width+c)*4);  // och rang: qora o‘q ko‘rinsin
+    img.data.set([...hex(tint(g)),255],(r*hi.width+c)*4);  // rang shkala bilan bir xil
   }
   hx.putImageData(img,0,0);x.drawImage(hi,M,top,W-2*M,MH);
   for(let py=top+14;py<top+MH;py+=30)for(let px=M+14;px<W-M;px+=30){
