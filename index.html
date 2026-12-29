@@ -81,6 +81,7 @@ input[type=range]{accent-color:#2c486d}
 </div>
 <footer>
   <div id="scale"></div>
+  <div id="yon" hidden style="font-size:12px;text-align:center">➤ qora o‘q: shamol esayotgan tomon</div>
   <div id="steps"></div>
   <div id="ctl">
     <button id="play" aria-label="Animatsiya">▶</button>
@@ -96,7 +97,7 @@ const BANDS=[[0,'#1f4e9c'],[3,'#0fa3c4'],[5,'#1f9e4a'],[10,'#c2b90f'],[15,'#ee85
 const RGB=BANDS.map(b=>[1,3,5].map(i=>parseInt(b[1].slice(i,i+2),16)));
 const shade=v=>{let b=BANDS.length-1;while(b&&v<BANDS[b][0])b--;return RGB[b]};
 // kuchli shamol: shkala 15 m/s dan boshlanadi, undan past joy oq qoladi
-const STRONG=[[15,'#ffd23f'],[18,'#ff8c1a'],[21,'#e32626'],[25,'#c0187f'],[30,'#5b1a8e']],MIN=STRONG[0][0];
+const STRONG=[[15,'#0e8f8a'],[18,'#3b55c4'],[21,'#8b2fb0'],[25,'#c4124a']],MIN=STRONG[0][0];
 const hex=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
 const strong=v=>{let b=STRONG.length-1;while(b&&v<STRONG[b][0])b--;return hex(STRONG[b][1])};
 let hourly,wins,F=[];
@@ -105,6 +106,7 @@ let frames=[],times=[],mode='mean',k=0,timer=null,pin=null,parts=[];
 
 function scale(){
   const st=mode==='gust',B=st?STRONG:BANDS,n=B.length;
+  $('yon').hidden=!st;
   $('scale').innerHTML=B.map((b,i)=>`<span>${b[0]}${B[i+1]?'–'+B[i+1][0]:'+'}${st&&!B[i+1]?' m/s':''}</span>`).join('');
   const stops=B.map((b,i)=>st?`${b[1]} ${i/n*100}% ${(i+1)/n*100}%`:`${b[1]} ${(i+.2)/n*100}% ${(i+.8)/n*100}%`);
   $('scale').style.background=`linear-gradient(90deg,${stops})`;
@@ -187,9 +189,19 @@ function paint(x,w,h){
     const ll=map.containerPointToLatLng([i*S,j*S]),v=at(ll.lat,ll.lng,f);
     F.push(v);
     if(v==null||(st&&v<MIN))continue;
-    x.fillStyle=`rgb(${st?strong(v):shade(v)})`;x.fillRect(i*S-(S>>1),j*S-(S>>1),S,S);
+    x.fillStyle=st?`rgba(${strong(v)},.6)`:`rgb(${shade(v)})`;x.fillRect(i*S-(S>>1),j*S-(S>>1),S,S);
   }
-  if(st)return;
+  if(st){  // kichik qora o‘qlar: shamol esayotgan tomon
+    x.fillStyle='#000';
+    for(let py=15;py<h;py+=30)for(let px=15;px<w;px+=30){
+      const ll=map.containerPointToLatLng([px,py]),g=at(ll.lat,ll.lng,'gmax'),u=at(ll.lat,ll.lng,'u'),v=at(ll.lat,ll.lng,'v');
+      if(g==null||g<MIN||u==null||v==null)continue;
+      x.save();x.translate(px,py);x.rotate(Math.atan2(u,v));x.beginPath();
+      [[0,-13],[4.5,-5],[1,-5],[1,13],[-1,13],[-1,-5],[-4.5,-5]].forEach(([a,b],j)=>x[j?'lineTo':'moveTo'](a,b));
+      x.fill();x.restore();
+    }
+    return;
+  }
   x.font='800 12px system-ui,sans-serif';x.textAlign='center';x.textBaseline='middle';
   const placed=[];
   for(const [lev] of BANDS.slice(1)){
@@ -499,8 +511,25 @@ function png(i){
   }
   const list=Object.entries(groups).map(([r,d])=>[r,d.sort((a,b)=>b.v-a.v)]).sort((a,b)=>b[1][0].v-a[1][0].v);
 
-  const scaleY=top+MH+35,listY=scaleY+105;
-  const H=listY+(list.length?list.reduce((s,[,d])=>s+62+Math.ceil(d.length/4)*36,0):80)+20;
+  const scaleY=top+MH+35,listY=scaleY+150;
+  // tuman kam bo‘lsa (20 tagacha) har viloyat bitta zich qatorda
+  const few=list.reduce((s,[,d])=>s+d.length,0)<=20,cards=[];
+  if(few){
+    const mx=document.createElement('canvas').getContext('2d');mx.font='23px sans-serif';
+    for(const[region,d]of list){
+      const chips=[];let cx=0,cy=0;
+      for(const t of d){
+        const w=mx.measureText(t.name).width+66;
+        if(cx&&cx+w>W-2*M-48){cx=0;cy+=50}
+        chips.push({name:t.name,w,x:cx,y:cy,v:t.v});cx+=w+12;
+      }
+      cards.push({region,d,chips,h:62+cy+40+18});
+    }
+  }
+  // xarita o‘lchami doim bir xil: tuman ko‘paysa faqat ro‘yxat zichlashadi (rasm ≤2560 px, Telegram kichraytirmaydi)
+  const tall=(n,rh,hh)=>listY+list.reduce((s,[,d])=>s+hh+Math.ceil(d.length/n)*rh,0)+20;
+  const[cols,rowH,headH,fs]=[[4,36,62,22],[5,30,52,20],[6,27,44,18]].find(([n,rh,hh])=>tall(n,rh,hh)<=2560)||[6,27,44,18];
+  const H=listY+(few&&list.length?cards.reduce((s,c)=>s+c.h+14,0):list.length?list.reduce((s,[,d])=>s+headH+Math.ceil(d.length/cols)*rowH,0):80)+20;
   const o=document.createElement('canvas'),x=o.getContext('2d');
   o.width=W;o.height=H;x.fillStyle='#f6f1e7';x.fillRect(0,0,W,H);
 
@@ -511,6 +540,12 @@ function png(i){
     [[0,-20],[13,2],[5,2],[5,20],[-5,20],[-5,2],[-13,2]].forEach(([a,c],j)=>x[j?'lineTo':'moveTo'](a,c));
     x.closePath();x.fill();x.restore();
   };
+  const thin=(px,py,deg,s=1)=>{
+    if(deg==null)return;
+    x.save();x.translate(px,py);x.rotate((deg+180)*rad);x.scale(s,s);x.fillStyle='#000';x.beginPath();
+    [[0,-13],[4.5,-5],[1,-5],[1,13],[-1,13],[-1,-5],[-4.5,-5]].forEach(([a,c],j)=>x[j?'lineTo':'moveTo'](a,c));
+    x.fill();x.restore();
+  };
   const trace=f=>{
     for(const poly of polysOf(f))for(const ring of poly){
       ring.forEach(([lon,lat],j)=>x[j?'lineTo':'moveTo'](...XY(lon,lat)));x.closePath();
@@ -519,21 +554,18 @@ function png(i){
 
   // muz rangli xarita va oqim chiziqlari
   x.save();x.beginPath();area.features.forEach(trace);x.fillStyle='#d6eef8';x.fill('evenodd');x.clip('evenodd');
-  let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
-  x.lineCap='round';
-  for(let gy=top+10;gy<top+MH;gy+=23)for(let gx=M+10;gx<W-M;gx+=29){
-    let px=gx+rnd()*20-10,py=gy+rnd()*16-8;
-    const g=at(...LL(px,py),'gmax');if(g==null)continue;
-    const pts=[[px,py]];let dx=0,dy=0;
-    for(let n=0;n<3+Math.max(0,g-10)*.9;n++){
-      const ll=LL(px,py),u=at(...ll,'u'),v=at(...ll,'v'),len=Math.hypot(u,v);
-      if(u==null||v==null||!len)break;
-      dx=u/len;dy=-v/len;px+=dx*5;py+=dy*5;pts.push([px,py]);
-    }
-    if(pts.length<2)continue;
-    x.beginPath();pts.forEach((p,j)=>x[j?'lineTo':'moveTo'](...p));
-    x.strokeStyle=g<MIN?'#a9cfe0':tint(g);x.lineWidth=g<MIN?1.2:1.6+(g-MIN)*.22;x.stroke();
-    if(g>=MIN)arrow(px,py,(Math.atan2(dx,-dy)/rad+180)%360,tint(g),.2+x.lineWidth*.06);
+  // shkala ranglaridagi zonalar va kichik qora yo‘nalish o‘qlari
+  const hi=document.createElement('canvas');hi.width=(W-2*M)*2;hi.height=MH*2;
+  const hx=hi.getContext('2d'),img=hx.createImageData(hi.width,hi.height);
+  for(let r=0;r<hi.height;r++)for(let c=0;c<hi.width;c++){
+    const g=at(...LL(M+(c+.5)/2,top+(r+.5)/2),'gmax');
+    if(g==null||g<MIN)continue;
+    img.data.set([...hex(tint(g)),150],(r*hi.width+c)*4);  // och rang: qora o‘q ko‘rinsin
+  }
+  hx.putImageData(img,0,0);x.drawImage(hi,M,top,W-2*M,MH);
+  for(let py=top+14;py<top+MH;py+=30)for(let px=M+14;px<W-M;px+=30){
+    const ll=LL(px,py),g=at(...ll,'gmax'),u=at(...ll,'u'),v=at(...ll,'v');
+    if(g!=null&&g>=MIN&&u!=null&&v!=null)thin(px,py,from(u,v));
   }
   x.restore();
   x.lineJoin='round';
@@ -559,20 +591,40 @@ function png(i){
     text(v+(PAL[j+1]?'–'+PAL[j+1][0]:'+ m/s'),M+j*bw+bw/2,scaleY+46,'bold 24px','#1b1733','center');
   });
 
+  thin(M+16,scaleY+92,270,1.2);
+  text('qora o‘q: shamol qaysi tomonga esayotgani',M+40,scaleY+101,'24px','#1b1733');
+
   let y=listY+10;
-  for(const[region,d]of list){
+  // nafis kartochkalar: oq fon, ingichka rangli chiziq, yengil yorliqlar
+  const box=(bx,by,bw,bh,r,color)=>{x.fillStyle=color;x.beginPath();x.roundRect(bx,by,bw,bh,r);x.fill()};
+  for(const c of cards){
+    const top0=y-20,head=c.d[0],color=tint(head.v);
+    box(M,top0,W-2*M,c.h,18,'#fffdf9');
+    box(M+14,top0+18,4,26,2,color);
+    text(c.region,M+30,top0+40,'600 28px','#1b1733');
+    if(head.dir!=null)text(YON[Math.round(head.dir/45)%8],W-M-150,top0+39,'21px','#8a849c','right');
+    text(`${Math.round(head.v)} m/s`,W-M-24,top0+40,'600 30px',color,'right');
+    for(const h of c.chips){
+      const hx0=M+24+h.x,hy=top0+62+h.y;
+      box(hx0,hy,h.w,40,20,color+'14');
+      text(h.name,hx0+16,hy+28,'23px','#1b1733');
+      text(Math.round(h.v),hx0+h.w-16,hy+28,'600 23px',color,'right');
+    }
+    y+=c.h+14;
+  }
+  for(const[region,d]of few?[]:list){
     const head=d[0];
-    arrow(M+14,y-9,head.dir,tint(head.v),.85);
+    arrow(M+14,y-9,head.dir,'#000',.6);
     text(region,M+44,y,'900 28px','#1b1733');
     text(`${head.dir==null?'':YON[Math.round(head.dir/45)%8]+' · '}${d.length} ta tuman`,W-M,y,'22px','#6a6480','right');
-    y+=40;
+    y+=headH-22;
     d.forEach((t,j)=>{
-      const cx=M+(j%4)*250,cy=y+Math.floor(j/4)*36;
-      arrow(cx+10,cy-8,t.dir,tint(t.v),.52);
-      text(t.name,cx+28,cy,'22px','#1b1733','left',168);
-      text(Math.round(t.v),cx+232,cy,'900 24px',tint(t.v),'right');
+      const cw=(W-2*M)/cols,cx=M+(j%cols)*cw,cy=y+Math.floor(j/cols)*rowH;
+      arrow(cx+10,cy-8,t.dir,'#000',.42);
+      text(t.name,cx+24,cy,fs+'px','#1b1733','left',cw-70);
+      text(Math.round(t.v),cx+cw-14,cy,`900 ${fs+2}px`,tint(t.v),'right');
     });
-    y+=Math.ceil(d.length/4)*36+22;
+    y+=Math.ceil(d.length/cols)*rowH+22;
   }
   if(!districts)text((geoErr['districts.json']||['districts.json hali yuklanmadi'])[0],M,y,'24px','#b00');
   else if(!list.length)text('Kuchli shamol kutilmaydi',W/2,y,'bold 30px','#1b1733','center');
