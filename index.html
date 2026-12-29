@@ -81,7 +81,6 @@ input[type=range]{accent-color:#2c486d}
 </div>
 <footer>
   <div id="scale"></div>
-  <div id="yon" hidden style="font-size:12px;text-align:center">➤ oq strelka: shamol esayotgan tomon</div>
   <div id="steps"></div>
   <div id="ctl">
     <button id="play" aria-label="Animatsiya">▶</button>
@@ -106,7 +105,6 @@ let frames=[],times=[],mode='mean',k=0,timer=null,pin=null,parts=[];
 
 function scale(){
   const st=mode==='gust',B=st?STRONG:BANDS,n=B.length;
-  $('yon').hidden=!st;
   $('scale').innerHTML=B.map((b,i)=>`<span>${b[0]}${B[i+1]?'–'+B[i+1][0]:'+'}${st&&!B[i+1]?' m/s':''}</span>`).join('');
   const stops=B.map((b,i)=>st?`${b[1]} ${i/n*100}% ${(i+1)/n*100}%`:`${b[1]} ${(i+.2)/n*100}% ${(i+.8)/n*100}%`);
   $('scale').style.background=`linear-gradient(90deg,${stops})`;
@@ -141,9 +139,12 @@ async function load(){
   G=c.grid||G;
   const i=c.times.findIndex(t=>t*1000>Date.now()-3*36e5);
   if(i<0||c.times.length-i<25||c.frames[0].length!==G.ny*G.nx)throw new Error('old');
-  hourly={times:c.times.slice(i,i+25),frames:c.frames.slice(i,i+25)};
+  // keyingi 24 soat, Toshkent vaqti bilan har 3 soatda bitta kadr
+  const ix=[...c.times.keys()].slice(i,i+25).filter(j=>(c.times[j]+5*3600)%(3*3600)===0);
+  hourly={times:ix.map(j=>c.times[j]),frames:ix.map(j=>c.frames[j])};
   wins=windows(c);
   times=hourly.times;frames=hourly.frames;
+  $('t').max=times.length-1;
 }
 
 // bugun 00:00 (Toshkent, UTC+5) dan boshlab 6 ta 12 soatlik oyna; har tugunda eng katta gust
@@ -164,7 +165,7 @@ function windows(c){
 }
 const OYLAR=['yanvar','fevral','mart','aprel','may','iyun','iyul','avgust','sentyabr','oktyabr','noyabr','dekabr'];
 const day=w=>{const d=new Date((w.t+5*3600)*1000);return d.getUTCDate()+'-'+OYLAR[d.getUTCMonth()]};
-const hours=w=>(w.t+5*3600)%86400?'12:00 dan 00:00 gacha':'00:00 dan 12:00 gacha';
+const hours=w=>(w.t+5*3600)%86400?'12:00 dan 23:59 gacha':'00:00 dan 12:00 gacha';
 // chegaralangan bikubik interpolyatsiya: to‘r tugunlaridagi qiymatlar o‘zgarmaydi,
 // natija katakning min/max qiymatidan oshmaydi
 const cr=t=>{const t2=t*t,t3=t2*t;return[-.5*t3+t2-.5*t,1.5*t3-2.5*t2+1,-1.5*t3+2*t2+.5*t,.5*t3-.5*t2]};
@@ -338,6 +339,7 @@ Promise.all([geo('regions.json'),geo('districts.json')]).then(([r,d])=>{
   draw();
 });
 
+const clockText=t=>day({t})+', soat '+tz(t,{hour:'2-digit',minute:'2-digit'});
 function draw(){
   for(const c of [$('color'),$('flow'),$('lines')]){c.width=$('wrap').clientWidth;c.height=$('wrap').clientHeight}
   const L2=$('lines'),dpr=window.devicePixelRatio||1,lw=L2.width,lh=L2.height;
@@ -355,7 +357,7 @@ function draw(){
     [...$('steps').children].forEach((b,i)=>b.className=i===k?'on':'');
   }else{
     const d=new Date(times[k]*1000);
-    $('clock').textContent=d.toLocaleDateString('ru-RU',{timeZone:'Asia/Tashkent'})+'  '+d.toLocaleTimeString('ru-RU',{timeZone:'Asia/Tashkent',hour:'2-digit',minute:'2-digit'});
+    $('clock').textContent=clockText(times[k]);
   }
   $('t').value=k;info();
 }
@@ -396,9 +398,9 @@ function info(){
 
 function go(lat,lon){pin=L.latLng(lat,lon);map.setView(pin,11);info()}
 map.on('click',e=>{pin=e.latlng;info()});
-map.on('movestart zoomstart',()=>{for(const c of [$('color'),$('flow'),$('lines')])c.style.visibility='hidden'});
+map.on('movestart zoomstart',()=>{stop();for(const c of [$('color'),$('flow'),$('lines')])c.style.visibility='hidden'});
 map.on('moveend',()=>{draw();for(const c of [$('color'),$('flow'),$('lines')])c.style.visibility=''});
-addEventListener('resize',()=>{map.invalidateSize();draw()});
+addEventListener('resize',()=>{stop();map.invalidateSize();draw()});
 
 $('q').addEventListener('keydown',async e=>{
   if(e.key!=='Enter')return;
@@ -424,9 +426,41 @@ function setMode(id){
   scale();map.invalidateSize();draw();
 }
 for(const id of ['mean','gust'])$(id).onclick=()=>setMode(id);
-$('t').oninput=e=>{k=+e.target.value;draw()};
-function stop(){clearInterval(timer);timer=null;$('play').textContent='▶'}
-function play(){$('play').textContent='❚❚';timer=setInterval(()=>{k=(k+1)%frames.length;draw()},mode==='gust'?2000:1000)}
+$('t').oninput=e=>{const v=+e.target.value;stop();k=v;draw()};
+let anim=0,cur=0;
+const SEG=1500;  // bitta 3 soatlik qadam, ms
+const mix=(a,b,f)=>a.map((p,n)=>{const q=b[n],o={};for(const key in p)o[key]=p[key]==null||q[key]==null?p[key]:p[key]+(q[key]-p[key])*f;return o});
+function stop(){
+  clearInterval(timer);timer=null;$('play').textContent='▶';
+  if(anim){cancelAnimationFrame(anim);anim=0;frames=hourly.frames;k=cur;draw()}
+}
+function play(){
+  $('play').textContent='❚❚';
+  if(mode==='gust'){timer=setInterval(()=>{k=(k+1)%frames.length;draw()},2000);return}
+  // har kadr bir marta chiziladi, keyin ular orasida silliq o‘tiladi
+  const all=hourly.frames,n=all.length,start=k;
+  const copy=c=>{const o=document.createElement('canvas');o.width=c.width;o.height=c.height;o.getContext('2d').drawImage(c,0,0);return o};
+  const shots=all.map((_,i)=>{k=i;draw();return[copy($('color')),copy($('lines'))]});
+  const blend=(id,j,i,f)=>{
+    const c=$(id),x=c.getContext('2d');
+    x.save();x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,c.width,c.height);
+    x.globalCompositeOperation='lighter';
+    x.globalAlpha=1-f;x.drawImage(shots[i][j],0,0);
+    if(f){x.globalAlpha=f;x.drawImage(shots[i+1][j],0,0)}
+    x.restore();
+  };
+  timer=1;const t0=performance.now()-start*SEG;
+  const tick=now=>{
+    const p=Math.max(0,(now-t0)/SEG)%n,i=Math.floor(p);
+    let f=i<n-1?Math.min(1,Math.max(0,(p-i-.3)/.7)):0;f=f*f*(3-2*f);
+    cur=f<.5?i:i+1;
+    blend('color',0,i,f);blend('lines',1,i,f);
+    frames=[f?mix(all[i],all[i+1],f):all[i]];k=0;
+    $('clock').textContent=clockText(hourly.times[cur]);$('t').value=cur;info();
+    anim=requestAnimationFrame(tick);
+  };
+  tick(performance.now());
+}
 $('play').onclick=()=>timer?stop():play();
 
 // video: xarita, rang, oqim, brend, soat va shkala bitta canvas'ga yig‘iladi
@@ -435,9 +469,9 @@ function video(){
   stop();k=0;draw();
   const w=$('wrap').clientWidth,h=$('wrap').clientHeight,o=document.createElement('canvas'),x=o.getContext('2d');
   o.width=w;o.height=h+22;
-  const dpr=Math.min(2,window.devicePixelRatio||1);o.width*=dpr;o.height*=dpr;x.scale(dpr,dpr);
+  const dpr=1080/w;o.width*=dpr;o.height*=dpr;x.scale(dpr,dpr);
   const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
-  const rec=new MediaRecorder(o.captureStream(30),{mimeType:type,videoBitsPerSecond:6e6}),data=[];
+  const rec=new MediaRecorder(o.captureStream(30),{mimeType:type,videoBitsPerSecond:12e6}),data=[];
   let on=true;
   (function paint(){
     const base=$('wrap').getBoundingClientRect();
@@ -458,8 +492,8 @@ function video(){
   })();
   rec.ondataavailable=e=>data.push(e.data);
   rec.onstop=()=>{on=false;say('');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(data,{type}));a.download='shamol.'+(type.includes('mp4')?'mp4':'webm');a.click()};
-  rec.start();play();
-  setTimeout(()=>{rec.stop();stop()},mode==='gust'?frames.length*2000:25000);
+  play();rec.start();
+  setTimeout(()=>{rec.stop();stop()},mode==='gust'?frames.length*2000:hourly.frames.length*SEG);
 };
 
 // kuchli shamol: vaqtni tanlab PNG yuklash
@@ -524,7 +558,7 @@ function png(i){
   }
   const list=Object.entries(groups).map(([r,d])=>[r,d.sort((a,b)=>b.v-a.v)]).sort((a,b)=>b[1][0].v-a[1][0].v);
 
-  const scaleY=top+MH+20,listY=scaleY+106;
+  const scaleY=top+MH+20,listY=scaleY+68;
   // ko‘rinish doim bir xil: karta va xarita eni o‘zgarmaydi. Tuman juda ko‘paysa 4 ustunga o‘tadi,
   // shunda bo‘yi 2560 px dan oshmaydi va Telegram rasmni toraytirmaydi
   // har viloyatdan faqat eng kuchli tumanlar (eng katta qiymatdagilar, ko‘pi bilan 3 ta)
@@ -596,7 +630,7 @@ function png(i){
       x.lineWidth=4;x.strokeStyle='#fffffff0';x.strokeText(p.name,best[0],best[1]+6);
       x.fillStyle='#1b1733';x.fillText(p.name,best[0],best[1]+6);
     }
-    x.font='700 16px sans-serif';
+    x.font='italic 600 14px sans-serif';
     const best1=list.map(r=>r[1][0]).map(t=>({...t,q:XY(t.lon,t.lat),label:`${t.name} ${Math.round(t.v)}`}));
     for(const t of best1){
       x.beginPath();x.arc(...t.q,6,0,7);x.fillStyle='#c4124a';x.fill();x.lineWidth=2.5;x.strokeStyle='#fff';x.stroke();
@@ -610,7 +644,7 @@ function png(i){
         if(used.some(u=>Math.abs(u[0]-cx)<(u[2]+w)/2&&Math.abs(u[1]-cy)<17))continue;
         used.push([cx,cy,w]);
         x.lineWidth=3;x.strokeStyle='#fffffff0';x.strokeText(t.label,cx,cy+5);
-        x.fillStyle='#1b1733';x.fillText(t.label,cx,cy+5);
+        x.fillStyle='#7a1e34';x.fillText(t.label,cx,cy+5);
         break;
       }
     }
@@ -624,8 +658,6 @@ function png(i){
   }
   text('Meteo Kuzatuv',tx,88,'900 42px','#1b1733');
   text('@kuzatuv_meteo',tx,124,'24px','#6a6480');
-  text('Kuchli shamol',W-M,82,'900 48px','#1b1733','right');
-  text(`${day(wins[i])}, soat ${(wins[i].t+5*3600)%86400?'12–24':'00–12'}`,W-M,126,'28px','#6a6480','right');
 
   const bw=(W-2*M)/PAL.length;
   PAL.forEach(([v,c],j)=>{
@@ -633,17 +665,26 @@ function png(i){
     text(v+(PAL[j+1]?'–'+PAL[j+1][0]:'+ m/s'),M+j*bw+bw/2,scaleY+40,'bold 24px','#1b1733','center');
   });
 
-  {  // kompas: 8 yo‘nalish
-    const cx=W-M-100,cy=top+100;
+  {  // kompas: yuqori o‘ngda, doirasiz
+    const cx=W-M-100,cy=135,ink='#1d1633';
+    const P=(deg,r)=>[cx+Math.sin(deg*rad)*r,cy-Math.cos(deg*rad)*r];
+    const needle=(deg,len,wid,color)=>{
+      for(const[side,fill]of[[-90,color],[90,'#f6f1e7']]){
+        x.beginPath();x.moveTo(...P(deg,len));x.lineTo(...P(deg+side,wid));x.lineTo(cx,cy);x.closePath();
+        x.fillStyle=fill;x.fill();x.lineWidth=1;x.strokeStyle=color;x.stroke();
+      }
+    };
+    for(const g of[45,135,225,315])needle(g,51,7,'#78748a');
+    for(const g of[90,180,270,0])needle(g,78,10,g?ink:'#8c1c30');
+    x.beginPath();x.arc(cx,cy,5,0,7);x.fillStyle='#f6f1e7';x.fill();x.lineWidth=2.5;x.strokeStyle=ink;x.stroke();
     ['Sh','ShSh','Shq','JSh','J','JG‘','G‘','ShG‘'].forEach((n,i)=>{
-      const g=i*45*rad,dx=Math.sin(g),dy=-Math.cos(g),main=!(i%2),r=main?52:34,w=main?9:6;
-      x.beginPath();x.moveTo(cx+dx*r,cy+dy*r);x.lineTo(cx-dy*w,cy+dx*w);x.lineTo(cx+dy*w,cy-dx*w);x.closePath();
-      x.fillStyle=i===0?'#c4124a':main?'#1b1733':'#2c5d78';x.fill();
-      text(n,cx+dx*72,cy+dy*72+6,main?'700 19px':'15px','#1b1733','center');
+      const main=!(i%2),[px,py]=P(i*45,main?(i%4?119:111):112);
+      text(n,px,py+(main?10:6),main?'700 28px':'600 18px',ink,'center');
     });
   }
-  x.fillStyle=STRONG[0][1];x.fillRect(M,scaleY+58,56,30);wisp(x,M+28,scaleY+73,0,.75);
-  text('oq strelka: shamol qaysi tomonga esayotgani',M+68,scaleY+81,'24px','#1b1733');
+  // sarlavha va vaqt: xaritaning pastki chap burchagida
+  text('Kuchli shamol',M,top+MH-52,'900 52px','#1b1733');
+  text(`${day(wins[i])}, soat ${(wins[i].t+5*3600)%86400?'12:00–23:59':'00:00–12:00'}`,M,top+MH-14,'28px','#6a6480');
 
   let y=listY+10;
   // nafis kartochkalar: oq fon, ingichka rangli chiziq, yengil yorliqlar
