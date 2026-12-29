@@ -152,9 +152,9 @@ function windows(c){
     c.times.forEach((t,i)=>{if(t>=a&&t<a+12*H)ix.push(i)});
     if(!ix.length)continue;
     const frame=c.frames[0].map((_,n)=>{
-      let m=null;
-      for(const i of ix){const v=c.frames[i][n].gmax;if(v!=null&&(m==null||v>m))m=v}
-      return{gmax:m};
+      let m=null,h=null;
+      for(const i of ix){const p=c.frames[i][n];if(p.gmax!=null&&(m==null||p.gmax>m)){m=p.gmax;h=p}}
+      return{gmax:m,u:h?h.u:null,v:h?h.v:null};
     });
     out.push({t:a,frame,full:ix.length===12});
   }
@@ -466,106 +466,117 @@ function bounds(features){
 }
 // tuman ichidagi eng katta gust (ichki to‘r + chegara nuqtalari)
 function districtMax(f){
-  const b=bounds([f]);let m=0;
-  const see=(lon,lat)=>{const v=at(lat,lon,'gmax');if(v>m)m=v};
+  const b=bounds([f]);const m={v:0};
+  const see=(lon,lat)=>{const v=at(lat,lon,'gmax');if(v>m.v)Object.assign(m,{v,lat,lon})};
   for(let y=b.s;y<=b.n;y+=.05)for(let x=b.w;x<=b.e;x+=.05)if(inside(x,y,f))see(x,y);
   for(const poly of polysOf(f))for(const[x,y]of poly[0])see(x,y);
   return m;
 }
 
+// PNG palitrasi (K2)
+const PAL=[[15,'#0e8f8a'],[18,'#3b55c4'],[21,'#8b2fb0'],[25,'#c4124a']];
+const tint=v=>PAL.reduce((c,[t,p])=>v>=t?p:c,PAL[0][1]);
+const YON=['shimoldan','shimoli-sharqdan','sharqdan','janubi-sharqdan','janubdan','janubi-g‘arbdan','g‘arbdan','shimoli-g‘arbdan'];
+const from=(u,v)=>(Math.atan2(-u,-v)*180/Math.PI+360)%360;
+
 function png(i){
   const area=regions||districts;
   if(!area)return say('regions.json topilmadi');
-  const keep=k;k=i;  // at() tanlangan oynadan o‘qiydi
-  const W=1080,M=40,b=bounds(area.features),rad=Math.PI/180;
+  const keep=k,keepF=frames;k=i;frames=wins.map(w=>w.frame);  // at() tanlangan oynadan o‘qiydi
+  const W=1080,M=40,top=165,b=bounds(area.features),rad=Math.PI/180;
   const my=lat=>Math.log(Math.tan(Math.PI/4+lat*rad/2));
-  const sc=(W-2*M)/((b.e-b.w)*rad),MH=Math.ceil((my(b.n)-my(b.s))*sc),top=150;
+  const sc=(W-2*M)/((b.e-b.w)*rad),MH=Math.ceil((my(b.n)-my(b.s))*sc);
   const XY=(lon,lat)=>[M+(lon-b.w)*rad*sc,top+(my(b.n)-my(lat))*sc];
+  const LL=(px,py)=>[(2*Math.atan(Math.exp(my(b.n)-(py-top)/sc))-Math.PI/2)/rad,b.w+(px-M)/sc/rad];
 
-  // tumanlar ro‘yxati, viloyat bo‘yicha
   const groups={};
   for(const f of districts?.features||[]){
-    const v=districtMax(f),name=nameOf(f);
-    if(v<MIN||!name)continue;
-    (groups[f.properties.region||'']||=[]).push({name,v});
+    const name=nameOf(f);if(!name||name==='Orol dengizi')continue;
+    const m=districtMax(f);
+    if(m.v<MIN)continue;
+    const u=at(m.lat,m.lon,'u'),v=at(m.lat,m.lon,'v');
+    (groups[f.properties.region||'Tumanlar']||=[]).push({name,v:m.v,dir:u==null||v==null?null:from(u,v)});
   }
-  const probe=document.createElement('canvas').getContext('2d');
-  const rows=[];
-  const add=(text,font,color,gap)=>{
-    probe.font=font;
-    let line='';
-    for(const word of text.split(' ')){
-      const t=line?line+' '+word:word;
-      if(line&&probe.measureText(t).width>W-2*M-40){rows.push({text:line,font,color,gap:32});line=word}else line=t;
-    }
-    rows.push({text:line,font,color,gap});
-  };
   const list=Object.entries(groups).map(([r,d])=>[r,d.sort((a,b)=>b.v-a.v)]).sort((a,b)=>b[1][0].v-a[1][0].v);
-  for(const[region,d]of list){
-    if(region)add(region,'800 25px sans-serif','#102033',34);
-    add(d.map(x=>`${x.name} (${Math.round(x.v)})`).join(', '),'23px sans-serif','#222',44);
-  }
-  if(!districts)for(const t of geoErr['districts.json']||['districts.json hali yuklanmadi'])add(t,'24px sans-serif','#b00',40);
-  else if(!list.length)add('Kuchli shamol kutilmaydi','24px sans-serif','#222',40);
 
-  const cardY=top+MH+120,cardH=90+rows.reduce((a,r)=>a+r.gap,0);
+  const scaleY=top+MH+35,listY=scaleY+105;
+  const H=listY+(list.length?list.reduce((s,[,d])=>s+62+Math.ceil(d.length/4)*36,0):80)+20;
   const o=document.createElement('canvas'),x=o.getContext('2d');
-  o.width=W;o.height=cardY+cardH+60;
-  x.fillStyle='#fff';x.fillRect(0,0,o.width,o.height);
+  o.width=W;o.height=H;x.fillStyle='#f6f1e7';x.fillRect(0,0,W,H);
 
-  const trace=(c,f)=>{
+  const text=(t,px,py,font,color,al='left',max)=>{x.font=font+' sans-serif';x.fillStyle=color;x.textAlign=al;x.fillText(t,px,py,max)};
+  const arrow=(px,py,deg,color,s)=>{
+    if(deg==null)return;
+    x.save();x.translate(px,py);x.rotate((deg+180)*rad);x.scale(s,s);x.fillStyle=color;x.beginPath();
+    [[0,-20],[13,2],[5,2],[5,20],[-5,20],[-5,2],[-13,2]].forEach(([a,c],j)=>x[j?'lineTo':'moveTo'](a,c));
+    x.closePath();x.fill();x.restore();
+  };
+  const trace=f=>{
     for(const poly of polysOf(f))for(const ring of poly){
-      ring.forEach(([lon,lat],j)=>c[j?'lineTo':'moveTo'](...XY(lon,lat)));c.closePath();
+      ring.forEach(([lon,lat],j)=>x[j?'lineTo':'moveTo'](...XY(lon,lat)));x.closePath();
     }
   };
-  // rang qatlami, chegara bilan qirqilgan
-  x.save();x.beginPath();area.features.forEach(f=>trace(x,f));x.clip('evenodd');
-  const Q=2,hi=document.createElement('canvas');hi.width=(W-2*M)*Q;hi.height=MH*Q;
-  const hx=hi.getContext('2d'),img=hx.createImageData(hi.width,hi.height),pal=STRONG.map(c=>hex(c[1]));
-  for(let j=0;j<hi.height;j++){
-    const lat=(2*Math.atan(Math.exp(my(b.n)-(j+.5)/Q/sc))-Math.PI/2)/rad;
-    for(let n=0;n<hi.width;n++){
-      const v=at(lat,b.w+(n+.5)/Q/sc/rad,'gmax');
-      if(v==null||v<MIN)continue;
-      let c=pal.length-1;while(c&&v<STRONG[c][0])c--;
-      const p=(j*hi.width+n)*4;img.data.set(pal[c],p);img.data[p+3]=255;
+
+  // muz rangli xarita va oqim chiziqlari
+  x.save();x.beginPath();area.features.forEach(trace);x.fillStyle='#d6eef8';x.fill('evenodd');x.clip('evenodd');
+  let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+  x.lineCap='round';
+  for(let gy=top+10;gy<top+MH;gy+=23)for(let gx=M+10;gx<W-M;gx+=29){
+    let px=gx+rnd()*20-10,py=gy+rnd()*16-8;
+    const g=at(...LL(px,py),'gmax');if(g==null)continue;
+    const pts=[[px,py]];let dx=0,dy=0;
+    for(let n=0;n<3+Math.max(0,g-10)*.9;n++){
+      const ll=LL(px,py),u=at(...ll,'u'),v=at(...ll,'v'),len=Math.hypot(u,v);
+      if(u==null||v==null||!len)break;
+      dx=u/len;dy=-v/len;px+=dx*5;py+=dy*5;pts.push([px,py]);
     }
+    if(pts.length<2)continue;
+    x.beginPath();pts.forEach((p,j)=>x[j?'lineTo':'moveTo'](...p));
+    x.strokeStyle=g<MIN?'#a9cfe0':tint(g);x.lineWidth=g<MIN?1.2:1.6+(g-MIN)*.22;x.stroke();
+    if(g>=MIN)arrow(px,py,(Math.atan2(dx,-dy)/rad+180)%360,tint(g),.2+x.lineWidth*.06);
   }
-  hx.putImageData(img,0,0);
-  x.imageSmoothingQuality='high';x.drawImage(hi,M,top,W-2*M,MH);
   x.restore();
   x.lineJoin='round';
-  for(const[data,width,style]of[[districts,.8,'#0006'],[regions,2.4,'#000']]){
+  for(const[data,width,style]of[[districts,.7,'#2c5d7838'],[regions,1.7,'#2c5d78']]){
     x.lineWidth=width;x.strokeStyle=style;
-    for(const f of data?.features||[]){x.beginPath();trace(x,f);x.stroke()}
-  }
-  x.textAlign='center';x.font='bold 19px sans-serif';x.lineWidth=4;x.strokeStyle='#fff';x.fillStyle='#000';
-  for(const f of (regionPoints()||regions)?.features||[]){
-    const g=f.geometry,bb=g.type==='Point'?null:bounds([f]);
-    const[px,py]=XY(...(bb?[(bb.w+bb.e)/2,(bb.s+bb.n)/2]:g.coordinates)),t=nameOf(f);
-    if(t){x.strokeText(t,px,py);x.fillText(t,px,py)}
+    for(const f of data?.features||[]){x.beginPath();trace(f);x.stroke()}
   }
 
-  x.fillStyle='#102033';x.font='800 46px sans-serif';x.fillText('Kuchli shamol prognozi',W/2,66);
-  x.font='32px sans-serif';x.fillText(day(wins[i])+', soat '+hours(wins[i]),W/2,116);
-  const bw=(W-2*M)/STRONG.length;
-  STRONG.forEach(([v,c],j)=>{
-    x.fillStyle=c;x.fillRect(M+j*bw,top+MH+40,bw+1,34);
-    x.fillStyle='#000';x.font='bold 22px sans-serif';
-    x.fillText(v+(STRONG[j+1]?'–'+STRONG[j+1][0]:'+')+' m/s',M+j*bw+bw/2,top+MH+102);
+  // sarlavha: logo, kanal nomi, vaqt
+  const logo=$('logo');let tx=M+8;
+  if(logo?.naturalWidth){
+    const r=Math.min(104/logo.naturalWidth,104/logo.naturalHeight);
+    x.drawImage(logo,M,28,logo.naturalWidth*r,logo.naturalHeight*r);tx=M+logo.naturalWidth*r+20;
+  }
+  text('Meteo Kuzatuv',tx,88,'900 42px','#1b1733');
+  text('@kuzatuv_meteo',tx,124,'24px','#6a6480');
+  text('Kuchli shamol',W-M,82,'900 48px','#1b1733','right');
+  text(`${day(wins[i])}, soat ${(wins[i].t+5*3600)%86400?'12–24':'00–12'}`,W-M,126,'28px','#6a6480','right');
+
+  const bw=(W-2*M)/PAL.length;
+  PAL.forEach(([v,c],j)=>{
+    x.fillStyle=c;x.fillRect(M+j*bw+4,scaleY,bw-8,14);
+    text(v+(PAL[j+1]?'–'+PAL[j+1][0]:'+ m/s'),M+j*bw+bw/2,scaleY+46,'bold 24px','#1b1733','center');
   });
 
-  x.fillStyle='#f1f4f8';x.fillRect(M,cardY,W-2*M,cardH);
-  x.textAlign='left';x.fillStyle='#c01818';x.font='800 28px sans-serif';
-  x.fillText('Kuchli shamol kutilayotgan tumanlar (m/s)',M+20,cardY+48);
-  let y=cardY+96;
-  for(const r of rows){x.font=r.font;x.fillStyle=r.color;x.fillText(r.text,M+20,y);y+=r.gap}
-  // brend: xaritaning bo‘sh qolgan chap pastki burchagida
-  const logo=$('logo');
-  if(logo?.naturalWidth){const lh=Math.min(110,220*logo.naturalHeight/logo.naturalWidth);x.drawImage(logo,M,top+MH-52-lh,lh*logo.naturalWidth/logo.naturalHeight,lh)}
-  x.fillStyle='#102033';x.font='800 30px sans-serif';x.fillText('@kuzatuv_meteo',M,top+MH-14);
-  x.textAlign='right';x.fillText('ECMWF, GFS, ICON',W-M,o.height-22);
-  k=keep;
+  let y=listY+10;
+  for(const[region,d]of list){
+    const head=d[0];
+    arrow(M+14,y-9,head.dir,tint(head.v),.85);
+    text(region,M+44,y,'900 28px','#1b1733');
+    text(`${head.dir==null?'':YON[Math.round(head.dir/45)%8]+' · '}${d.length} ta tuman`,W-M,y,'22px','#6a6480','right');
+    y+=40;
+    d.forEach((t,j)=>{
+      const cx=M+(j%4)*250,cy=y+Math.floor(j/4)*36;
+      arrow(cx+10,cy-8,t.dir,tint(t.v),.52);
+      text(t.name,cx+28,cy,'22px','#1b1733','left',168);
+      text(Math.round(t.v),cx+232,cy,'900 24px',tint(t.v),'right');
+    });
+    y+=Math.ceil(d.length/4)*36+22;
+  }
+  if(!districts)text((geoErr['districts.json']||['districts.json hali yuklanmadi'])[0],M,y,'24px','#b00');
+  else if(!list.length)text('Kuchli shamol kutilmaydi',W/2,y,'bold 30px','#1b1733','center');
+  k=keep;frames=keepF;
 
   o.toBlob(blob=>{
     const a=document.createElement('a');
